@@ -2,6 +2,17 @@
 
 **A benchmarking framework for evaluating emergent cognition, self-organization, and autonomous behavior in LLMs — inspired by Conway's Game of Life and the [automaton](https://github.com/Conway-Research/automaton) project.**
 
+
+## 🧠 Cognitive Benchmark Architecture
+
+```mermaid
+flowchart LR
+    TestScenarios["Standardized Cognitive Scenarios"] --> AgentHarness["Agent Harness & Evaluation Suite"]
+    AgentHarness --> Scorecards["Latency, Reasoning, & Memory Scorecards"]
+```
+
+---
+
 ## Philosophy
 
 In Conway's Game of Life, complex emergent behavior arises from four simple rules applied to cells on a grid. Similarly, this framework tests whether LLMs can exhibit **emergent cognitive automata behavior** — self-organization, adaptation, survival, replication, and social coordination — when given only simple constitutional rules and environmental pressure.
