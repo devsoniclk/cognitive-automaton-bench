@@ -52,6 +52,24 @@ cab compare --models gpt-4o,claude-sonnet-4,gemini-2.5-pro --suite core
 cab report --results results/latest.json --format markdown
 ```
 
+## Configuration
+
+The runners read the provider keys from the environment: `OPENAI_API_KEY` (and
+optionally `OPENAI_BASE_URL`) for OpenAI-compatible endpoints, `ANTHROPIC_API_KEY`
+for Anthropic.
+
+The live scripts in `tests/` also read a `KEY=value` env file when one is present.
+Set `CAB_ENV_FILE` to point at it, or let them fall back to `~/.hermes/.env`. With
+neither, they use the process environment and exit with a message if the key they
+need is missing. Nothing is read at import time, so `pytest` collects and runs
+anywhere:
+
+```bash
+pytest                                  # mock-model tests, no keys needed
+python tests/live_run.py                # two benchmarks against a real model
+python tests/full_core_suite.py         # the full core suite against a real model
+```
+
 ## Architecture
 
 ```

@@ -8,14 +8,9 @@ import json
 
 sys.path.insert(0, ".")
 
-# Load .env
-with open(os.path.expanduser("~/.hermes/.env")) as f:
-    for line in f:
-        line = line.strip()
-        if "=" in line and not line.startswith("#"):
-            k, v = line.split("=", 1)
-            os.environ[k] = v
+from cab.env import load_env_file
 
+load_env_file()
 from cab.benchmarks import BENCHMARKS, SUITES
 from cab.core import AgentState
 from cab.scorer import aggregate_results, save_results

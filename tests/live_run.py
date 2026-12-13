@@ -6,14 +6,9 @@ import sys
 
 sys.path.insert(0, ".")
 
-# Load .env
-with open(os.path.expanduser("~/.hermes/.env")) as f:
-    for line in f:
-        line = line.strip()
-        if "=" in line and not line.startswith("#"):
-            k, v = line.split("=", 1)
-            os.environ[k] = v
+from cab.env import load_env_file
 
+load_env_file()
 from cab.runners import LLMRunner
 from cab.benchmarks.social import PrisonersDilemmaBenchmark
 from cab.benchmarks.cognitive import TowerOfHanoiBenchmark

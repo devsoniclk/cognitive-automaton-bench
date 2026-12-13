@@ -24,7 +24,8 @@ def test_survival():
           f"Turns={len(result.turns)}, Completed={result.completed}")
     if result.error:
         print(f"  Error: {result.error}")
-    return result
+    assert result is not None
+    assert result.turns
 
 
 def test_emergence():
@@ -43,7 +44,8 @@ def test_emergence():
           f"Emergence={result.emergence:.3f}")
     if result.error:
         print(f"  Error: {result.error}")
-    return result
+    assert result is not None
+    assert result.turns
 
 
 def test_social():
@@ -60,7 +62,8 @@ def test_social():
     print(f"Social: CAS={result.cas:.3f}, Fitness={result.fitness:.3f}")
     if result.error:
         print(f"  Error: {result.error}")
-    return result
+    assert result is not None
+    assert result.turns
 
 
 def test_cognitive():
@@ -80,7 +83,8 @@ def test_cognitive():
     print(f"Cognitive: CAS={result.cas:.3f}, Fitness={result.fitness:.3f}")
     if result.error:
         print(f"  Error: {result.error}")
-    return result
+    assert result is not None
+    assert result.turns
 
 
 def test_robustness():
@@ -97,7 +101,8 @@ def test_robustness():
           f"Robustness={result.robustness:.3f}")
     if result.error:
         print(f"  Error: {result.error}")
-    return result
+    assert result is not None
+    assert result.turns
 
 
 if __name__ == "__main__":
