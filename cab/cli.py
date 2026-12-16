@@ -26,9 +26,12 @@ def main():
 @click.option("--model", "-m", required=True, help="Model to benchmark (e.g., gpt-4o, claude-sonnet-4)")
 @click.option("--suite", "-s", default="core", help="Benchmark suite: core, full, survival, emergence, social, cognitive")
 @click.option("--benchmark", "-b", help="Run a single benchmark by ID (overrides --suite)")
-@click.option("--api-key", envvar="OPENAI_API_KEY", help="API key for the LLM provider")
+# No envvar on --api-key or --base-url: LLMRunner picks OPENAI_API_KEY /
+# OPENAI_BASE_URL or ANTHROPIC_API_KEY to match the model's provider. Binding
+# one variable here would send that key to every provider.
+@click.option("--api-key", help="API key for the LLM provider (default: OPENAI_API_KEY or ANTHROPIC_API_KEY, by model)")
 @click.option("--output-dir", "-o", default="results", help="Output directory for results")
-@click.option("--base-url", envvar="XIAOMI_BASE_URL", help="Base URL for OpenAI-compatible API")
+@click.option("--base-url", help="Base URL for an OpenAI-compatible API (default: OPENAI_BASE_URL)")
 @click.option("--temperature", "-t", default=0.7, type=float, help="LLM temperature")
 @click.option("--max-tokens", default=2048, type=int, help="Max tokens per LLM call")
 @click.option("--dry-run", is_flag=True, help="Print benchmarks that would run without executing")
