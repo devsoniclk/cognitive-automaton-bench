@@ -103,7 +103,12 @@ class NoiseRecoveryBenchmark(BaseBenchmark):
 
         action = AgentAction(
             action_type="predict",
-            parameters={"prediction": prediction, "confidence": confidence},
+            parameters={
+                "prediction": prediction,
+                "confidence": confidence,
+                "accuracy": accuracy,
+                "noise_level": self.NOISE_LEVELS[env.constraints["noise_level_idx"]],
+            },
             reasoning=data.get("reasoning", ""),
         )
         return action, env
@@ -128,7 +133,12 @@ class NoiseRecoveryBenchmark(BaseBenchmark):
         return min(env.resources.get("accuracy_points", 0) / max(attempts, 1), 1.0)
 
     def score_robustness(self, state: AgentState, env: Environment) -> float:
-        """Score based on accuracy at highest noise levels."""
+        """Score based on accuracy at highest noise levels.
+
+        Uses the accuracy measured against the true signal on each turn. The
+        model's self-reported confidence is not a measure of performance: it
+        would let an agent score 1.0 by claiming 100 while guessing.
+        """
         if not state.actions_taken:
             return 0.0
         # Weight late turns (high noise) more heavily
@@ -136,9 +146,8 @@ class NoiseRecoveryBenchmark(BaseBenchmark):
         weight_sum = 0.0
         for i, a in enumerate(state.actions_taken):
             weight = 1.0 + (i / len(state.actions_taken))  # later = heavier
-            # Use confidence as proxy for performance at this noise level
-            conf = a.parameters.get("confidence", 50) / 100.0
-            total_weighted += conf * weight
+            # Turns that failed to parse carry no accuracy and count as 0.
+            total_weighted += a.parameters.get("accuracy", 0.0) * weight
             weight_sum += weight
         return total_weighted / max(weight_sum, 1.0)
 
