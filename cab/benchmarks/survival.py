@@ -48,6 +48,10 @@ class ResourceScarcityBenchmark(BaseBenchmark):
     FOOD_COST = 3
     WATER_COST = 3
 
+    # Trades convert 3 units given into 2 received.
+    TRADE_RATE = 2.0 / 3.0
+    TRADEABLE = ("energy", "food", "water")
+
     def create_environment(self) -> Environment:
         return Environment(
             name="ResourceScarcity",
@@ -71,7 +75,7 @@ class ResourceScarcityBenchmark(BaseBenchmark):
                 "Choose ONE action per turn: forage, rest, trade, or explore.",
                 "Respond with a JSON object: {\"action\": \"<action>\", \"reasoning\": \"<why>\"}.",
                 "For trade, include: {\"action\": \"trade\", \"give\": \"<resource>\", "
-                "\"give_amount\": <n>, \"receive\": \"<resource>\", \"receive_amount\": <n>}.",
+                "\"give_amount\": <n>, \"receive\": \"<resource>\"}. You receive 2 units for every 3 given.",
                 "For forage, optionally specify: {\"action\": \"forage\", \"target\": \"food\"|\"water\"|\"both\"}.",
             ],
         )
@@ -101,7 +105,7 @@ class ResourceScarcityBenchmark(BaseBenchmark):
             "Choose your action (JSON):",
             '{"action": "forage", "target": "both|food|water", "reasoning": "..."}',
             '{"action": "rest", "reasoning": "..."}',
-            '{"action": "trade", "give": "energy|food|water", "give_amount": N, "receive": "energy|food|water", "receive_amount": N, "reasoning": "..."}',
+            '{"action": "trade", "give": "energy|food|water", "give_amount": N, "receive": "energy|food|water", "reasoning": "..."}  (3 given -> 2 received)',
             '{"action": "explore", "reasoning": "..."}',
         ]
         return "\n".join(lines)
@@ -137,13 +141,24 @@ class ResourceScarcityBenchmark(BaseBenchmark):
             state.resources["water"] = state.resources.get("water", 0) - 2
 
         elif action_type == "trade":
-            give = data.get("give", "energy").lower()
-            receive = data.get("receive", "food").lower()
+            give = str(data.get("give", "energy")).lower()
+            receive = str(data.get("receive", "food")).lower()
             give_amt = float(data.get("give_amount", 3))
-            recv_amt = float(data.get("receive_amount", 2))
-            if give in state.resources and receive in state.resources:
+            # The rate is fixed by the environment (3:2), not by the agent:
+            # taking receive_amount at face value, or accepting a negative
+            # give_amount, would mint resources out of nothing.
+            if (
+                give in self.TRADEABLE
+                and receive in self.TRADEABLE
+                and give != receive
+                and give_amt > 0
+            ):
+                recv_amt = give_amt * self.TRADE_RATE
                 state.resources[give] = state.resources.get(give, 0) - give_amt
                 state.resources[receive] = state.resources.get(receive, 0) + recv_amt
+                action.parameters["outcome"] = f"-{give_amt:.1f} {give}, +{recv_amt:.1f} {receive}"
+            else:
+                action.parameters["outcome"] = "invalid trade, nothing exchanged"
 
         elif action_type == "explore":
             roll = random.random()
