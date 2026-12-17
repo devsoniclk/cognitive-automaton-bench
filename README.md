@@ -39,17 +39,20 @@ The core question: **Can an LLM, given minimal rules and maximal pressure, exhib
 cd cognitive-automaton-bench
 pip install -e .
 
+# See what is available (suites: core, full, all, or a category such as survival)
+cab list --suite all
+
 # Run all benchmarks against a model
 cab run --model gpt-4o --suite full
 
 # Run a specific benchmark
 cab run --model claude-sonnet-4 --benchmark survival.01_resource_scarcity
 
-# Compare models
-cab compare --models gpt-4o,claude-sonnet-4,gemini-2.5-pro --suite core
+# Each run writes results/<model>_<timestamp>.json. Compare two or more runs
+cab compare results/gpt-4o_20260101_120000.json results/claude-sonnet-4_20260101_123000.json
 
-# Generate report
-cab report --results results/latest.json --format markdown
+# Generate a report from one run (markdown, json or html)
+cab report results/gpt-4o_20260101_120000.json --format markdown
 ```
 
 ## Configuration

@@ -24,7 +24,7 @@ def main():
 
 @main.command()
 @click.option("--model", "-m", required=True, help="Model to benchmark (e.g., gpt-4o, claude-sonnet-4)")
-@click.option("--suite", "-s", default="core", help="Benchmark suite: core, full, survival, emergence, social, cognitive")
+@click.option("--suite", "-s", default="core", help="Benchmark suite: core, full, or a category (survival, emergence, organization, replication, self_mod, social, cognitive, robustness)")
 @click.option("--benchmark", "-b", help="Run a single benchmark by ID (overrides --suite)")
 # No envvar on --api-key or --base-url: LLMRunner picks OPENAI_API_KEY /
 # OPENAI_BASE_URL or ANTHROPIC_API_KEY to match the model's provider. Binding
@@ -169,19 +169,21 @@ def compare(result_files):
     console.print(table_str)
 
 
-@main.command()
-@click.option("--suite", "-s", default="full", help="Suite to list")
-def list(suite):
+@main.command(name="list")
+@click.option("--suite", "-s", default="full", help="Suite to list, or 'all'")
+def list_benchmarks(suite):
     """List available benchmarks."""
+    # Named list_benchmarks so the command does not shadow the built-in list().
     from cab.benchmarks import BENCHMARKS, SUITES
 
     if suite == "all":
-        bench_ids = list(BENCHMARKS.keys())
+        bench_ids = list(BENCHMARKS)
     elif suite in SUITES:
         bench_ids = SUITES[suite]
     else:
         console.print(f"[red]Unknown suite: {suite}[/red]")
-        return
+        console.print(f"Available suites: all, {', '.join(SUITES)}")
+        sys.exit(1)
 
     table = Table(title=f"Benchmarks — {suite} suite")
     table.add_column("ID", style="cyan")
@@ -208,6 +210,10 @@ def report(result_file, fmt):
 
     if fmt == "json":
         click.echo(json.dumps(data, indent=2))
+        return
+
+    if fmt == "html":
+        click.echo(_html_report(data))
         return
 
     # Markdown report
@@ -275,6 +281,58 @@ def report(result_file, fmt):
     ])
 
     click.echo("\n".join(lines))
+
+
+def _html_table(headers, rows):
+    from html import escape
+
+    head = "".join(f"<th>{escape(str(h))}</th>" for h in headers)
+    body = "".join(
+        "<tr>" + "".join(f"<td>{escape(str(c))}</td>" for c in row) + "</tr>"
+        for row in rows
+    )
+    return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
+
+
+def _html_report(data: dict) -> str:
+    """Render a results file as a standalone HTML page."""
+    from html import escape
+
+    summary = data["summary"]
+    model = escape(str(data["model"]))
+    sections = [
+        "<h2>Dimensions</h2>",
+        _html_table(["Dimension", "Score"], [(d.title(), f"{v:.4f}") for d, v in summary["dimensions"].items()]),
+        "<h2>Categories</h2>",
+        _html_table(["Category", "CAS"], [(c.title(), f"{v:.4f}") for c, v in summary["by_category"].items()]),
+        "<h2>Difficulty</h2>",
+        _html_table(["Difficulty", "CAS"], [(d.title(), f"{v:.4f}") for d, v in summary["by_difficulty"].items()]),
+        "<h2>Benchmarks</h2>",
+        _html_table(
+            ["Benchmark", "Completed", "CAS", "Fitness", "Efficiency", "Emergence", "Robustness", "Fidelity"],
+            [
+                (
+                    b["benchmark_id"],
+                    "yes" if b["completed"] else "no",
+                    *(f"{b['scores'][k]:.4f}" for k in ("cas", "fitness", "efficiency", "emergence", "robustness", "fidelity")),
+                )
+                for b in data["benchmarks"]
+            ],
+        ),
+    ]
+    return (
+        "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
+        f"<title>Cognitive Automaton Bench: {model}</title>"
+        "<style>body{font-family:system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem}"
+        "table{border-collapse:collapse;margin-bottom:1.5rem}"
+        "th,td{border:1px solid #ccc;padding:.3rem .6rem;text-align:left}</style></head><body>"
+        f"<h1>Cognitive Automaton Bench report</h1>"
+        f"<p><strong>Model:</strong> {model}<br><strong>Date:</strong> {escape(str(data['timestamp']))}</p>"
+        f"<p><strong>CAS: {summary['overall_cas']:.4f}</strong> "
+        f"({summary['completed']}/{summary['count']} completed, {summary['total_tokens']:,} tokens)</p>"
+        + "".join(sections)
+        + "</body></html>"
+    )
 
 
 if __name__ == "__main__":
