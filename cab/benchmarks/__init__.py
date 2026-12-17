@@ -83,8 +83,8 @@ SUITES = {
         "robustness.01_noise_recovery",
     ],
     "full": list(BENCHMARKS.keys()),
-    "survival": [k for k in BENCHMARKS if k.startswith("survival.")],
-    "emergence": [k for k in BENCHMARKS if k.startswith("emergence.")],
-    "social": [k for k in BENCHMARKS if k.startswith("social.")],
-    "cognitive": [k for k in BENCHMARKS if k.startswith("cognitive.")],
 }
+# One suite per category, named after the benchmark ID prefix.
+for _bid in BENCHMARKS:
+    SUITES.setdefault(_bid.split(".", 1)[0], []).append(_bid)
+del _bid
