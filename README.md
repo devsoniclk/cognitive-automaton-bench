@@ -48,7 +48,8 @@ cab run --model gpt-4o --suite full
 # Run a specific benchmark
 cab run --model claude-sonnet-4 --benchmark survival.01_resource_scarcity
 
-# Each run writes results/<model>_<timestamp>.json. Compare two or more runs
+# Each run writes results/<model>_<timestamp>.json and never overwrites an
+# earlier file. Compare two or more runs, including runs of the same model
 cab compare results/gpt-4o_20260101_120000.json results/claude-sonnet-4_20260101_123000.json
 
 # Generate a report from one run (markdown, json or html)
@@ -108,6 +109,8 @@ The **Cognitive Automaton Score (CAS)** is the weighted composite:
 ```
 CAS = 0.30 * Fitness + 0.20 * Efficiency + 0.25 * Emergence + 0.15 * Robustness + 0.10 * Fidelity
 ```
+
+Each dimension is clamped to 0-1 before it is weighted, so the CAS is always between 0 and 1.
 
 ## License
 

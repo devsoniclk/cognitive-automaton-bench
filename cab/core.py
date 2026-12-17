@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -135,6 +136,61 @@ class TurnResult:
     latency_ms: float = 0.0
 
 
+# Weights of the five dimensions in the Cognitive Automaton Score.
+DEFAULT_WEIGHTS: dict[str, float] = {
+    "fitness": 0.30,
+    "efficiency": 0.20,
+    "emergence": 0.25,
+    "robustness": 0.15,
+    "fidelity": 0.10,
+}
+
+DIMENSIONS = tuple(DEFAULT_WEIGHTS)
+
+
+def clamp_score(value: Any) -> float:
+    """Return value as a float in [0, 1]; anything unusable counts as 0."""
+    try:
+        x = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if math.isnan(x):
+        return 0.0
+    return min(max(x, 0.0), 1.0)
+
+
+def validate_weights(weights: Optional[dict[str, float]]) -> dict[str, float]:
+    """Check CAS weights and scale them to sum to 1.
+
+    Every dimension must be given, none may be negative, and at least one
+    must be positive. Scaling keeps the CAS in [0, 1] like its dimensions.
+    """
+    if weights is None:
+        return dict(DEFAULT_WEIGHTS)
+    missing = [d for d in DIMENSIONS if d not in weights]
+    unknown = sorted(k for k in weights if k not in DEFAULT_WEIGHTS)
+    if missing or unknown:
+        parts = []
+        if missing:
+            parts.append("missing " + ", ".join(missing))
+        if unknown:
+            parts.append("unknown " + ", ".join(unknown))
+        raise ValueError("Invalid CAS weights: " + "; ".join(parts))
+    values = {}
+    for d in DIMENSIONS:
+        try:
+            v = float(weights[d])
+        except (TypeError, ValueError):
+            raise ValueError(f"CAS weight for {d} is not a number: {weights[d]!r}") from None
+        if not math.isfinite(v) or v < 0:
+            raise ValueError(f"CAS weight for {d} must be a finite number >= 0, got {weights[d]!r}")
+        values[d] = v
+    total = sum(values.values())
+    if total <= 0:
+        raise ValueError("At least one CAS weight must be greater than 0")
+    return {d: v / total for d, v in values.items()}
+
+
 @dataclass
 class BenchmarkResult:
     """Complete result of running a single benchmark."""
@@ -160,21 +216,13 @@ class BenchmarkResult:
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def compute_cas(self, weights: Optional[dict[str, float]] = None) -> float:
-        """Compute the Cognitive Automaton Score."""
-        w = weights or {
-            "fitness": 0.30,
-            "efficiency": 0.20,
-            "emergence": 0.25,
-            "robustness": 0.15,
-            "fidelity": 0.10,
-        }
-        self.cas = (
-            w["fitness"] * self.fitness
-            + w["efficiency"] * self.efficiency
-            + w["emergence"] * self.emergence
-            + w["robustness"] * self.robustness
-            + w["fidelity"] * self.fidelity
-        )
+        """Compute the Cognitive Automaton Score.
+
+        Each dimension is clamped to [0, 1] first, so one benchmark that
+        reports a score out of range cannot push the composite out of range.
+        """
+        w = validate_weights(weights)
+        self.cas = sum(w[d] * clamp_score(getattr(self, d)) for d in DIMENSIONS)
         return self.cas
 
     def to_dict(self) -> dict:
