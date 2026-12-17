@@ -139,7 +139,7 @@ def compare(result_files):
     from cab.core import BenchmarkResult, BenchmarkCategory, Difficulty
     from cab.scorer import compare_models
 
-    result_sets = {}
+    loaded = []
     for filepath in result_files:
         with open(filepath) as f:
             data = json.load(f)
@@ -163,7 +163,17 @@ def compare(result_files):
                 completed=b["completed"],
             )
             results.append(r)
-        result_sets[model] = results
+        loaded.append((model, filepath, results))
+
+    # Two runs of the same model would otherwise overwrite each other, so a
+    # model that appears more than once is labelled with its file path.
+    counts: dict[str, int] = {}
+    for model, _, _ in loaded:
+        counts[model] = counts.get(model, 0) + 1
+    result_sets = {}
+    for model, filepath, results in loaded:
+        label = model if counts[model] == 1 else f"{model} ({filepath})"
+        result_sets[label] = results
 
     table_str = compare_models(result_sets)
     console.print(table_str)

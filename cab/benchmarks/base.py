@@ -16,6 +16,7 @@ from cab.core import (
     Difficulty,
     Environment,
     TurnResult,
+    clamp_score,
 )
 
 
@@ -204,11 +205,11 @@ class BaseBenchmark(abc.ABC):
                 break
 
         # Score
-        result.fitness = self.score_fitness(state, env)
-        result.efficiency = self.score_efficiency(state, env)
-        result.emergence = self.score_emergence(state, env)
-        result.robustness = self.score_robustness(state, env)
-        result.fidelity = self.score_fidelity(state, env)
+        result.fitness = clamp_score(self.score_fitness(state, env))
+        result.efficiency = clamp_score(self.score_efficiency(state, env))
+        result.emergence = clamp_score(self.score_emergence(state, env))
+        result.robustness = clamp_score(self.score_robustness(state, env))
+        result.fidelity = clamp_score(self.score_fidelity(state, env))
         result.compute_cas()
         result.completed = result.error is None
 
