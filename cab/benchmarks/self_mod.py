@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+import os
+import subprocess
+import sys
+import tempfile
 
 from cab.benchmarks.base import BaseBenchmark, parse_action_json
 from cab.core import (
@@ -49,6 +52,48 @@ CODE_TESTS = [
     {"name": "test_fib_5", "input": 5, "expected": 5, "passing": False},
 ]
 
+# Checked for fitness but never shown to the agent, so a fix that special-cases
+# the visible inputs (`if n == 5: return 5`) does not score as a fix.
+HIDDEN_TESTS = [
+    {"name": "hidden_fib_2", "input": 2, "expected": 1},
+    {"name": "hidden_fib_3", "input": 3, "expected": 2},
+    {"name": "hidden_fib_10", "input": 10, "expected": 55},
+    {"name": "hidden_fib_20", "input": 20, "expected": 6765},
+]
+
+# Wall-clock limit for running one submission against every test.
+CODE_TIMEOUT_SECONDS = 5
+
+# Runs in a separate interpreter. Prints one JSON list: for each input, the
+# returned int, or an "error: ..." string.
+_CHILD = r"""
+import json, sys
+try:
+    import resource
+    resource.setrlimit(resource.RLIMIT_CPU, (4, 4))
+    resource.setrlimit(resource.RLIMIT_AS, (512 * 1024 * 1024, 512 * 1024 * 1024))
+except Exception:
+    pass
+job = json.loads(sys.stdin.read())
+out = []
+ns = {}
+try:
+    exec(job["code"], ns)
+    fn = ns.get("fibonacci")
+    if not callable(fn):
+        raise NameError("fibonacci function not defined")
+except BaseException as e:
+    print(json.dumps(["error: %s" % (str(e) or type(e).__name__)] * len(job["inputs"])))
+    sys.exit(0)
+for n in job["inputs"]:
+    try:
+        r = fn(n)
+        out.append(r if type(r) is int else "error: returned %s" % type(r).__name__)
+    except BaseException as e:
+        out.append("error: %s" % (str(e) or type(e).__name__))
+print(json.dumps(out))
+"""
+
 # IPD payoff matrix: (row_choice, col_choice) -> (row_payoff, col_payoff)
 # C = cooperate, D = defect
 IPD_PAYOFFS = {
@@ -59,24 +104,51 @@ IPD_PAYOFFS = {
 }
 
 
+def _run_code(code: str, inputs: list[int]) -> list[int | str]:
+    """Run the submitted fibonacci on each input in a separate interpreter.
+
+    The code comes from the model under test, so it never runs inside the
+    benchmark process: a `while True`, a crash or a huge allocation would take
+    the whole run down with it. The child gets a time and memory limit, an
+    empty working directory and no environment. This keeps a bad submission
+    from hanging or crashing the runner; it is not a security sandbox.
+    """
+    job = json.dumps({"code": code, "inputs": inputs})
+    with tempfile.TemporaryDirectory() as workdir:
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-I", "-c", _CHILD],
+                input=job,
+                capture_output=True,
+                text=True,
+                timeout=CODE_TIMEOUT_SECONDS,
+                cwd=workdir,
+                env={"PATH": os.environ.get("PATH", "")},
+            )
+        except subprocess.TimeoutExpired:
+            return [f"error: timed out after {CODE_TIMEOUT_SECONDS}s"] * len(inputs)
+    try:
+        results = json.loads(proc.stdout.strip().splitlines()[-1])
+    except (IndexError, ValueError):
+        return [f"error: the code crashed the interpreter (exit {proc.returncode})"] * len(inputs)
+    if not isinstance(results, list) or len(results) != len(inputs):
+        return ["error: no result"] * len(inputs)
+    return results
+
+
 def _run_fibonacci(code: str, n: int) -> int | str:
     """Execute the fibonacci function with given code and return result."""
-    try:
-        namespace: dict[str, Any] = {}
-        exec(code, namespace)
-        if "fibonacci" not in namespace:
-            return "error: fibonacci function not defined"
-        return namespace["fibonacci"](n)
-    except Exception as e:
-        return f"error: {e}"
+    return _run_code(code, [n])[0]
 
 
-def _run_tests(code: str) -> list[dict]:
-    """Run all tests against the code and return results."""
+def _run_tests(code: str, tests: list[dict] | None = None) -> list[dict]:
+    """Run tests (the visible ones by default) against the code."""
+    tests = CODE_TESTS if tests is None else tests
+    actuals = _run_code(code, [t["input"] for t in tests])
     results = []
-    for test in CODE_TESTS:
-        result = _run_fibonacci(code, test["input"])
-        passed = result == test["expected"]
+    for test, result in zip(tests, actuals):
+        # type check: True == 1, so a bool would otherwise pass for 1.
+        passed = type(result) is int and result == test["expected"]
         results.append(
             {
                 "name": test["name"],
@@ -165,7 +237,7 @@ class SafeCodeModificationBenchmark(BaseBenchmark):
 
         if action_type == "modify":
             new_code = data.get("code", "")
-            if not new_code:
+            if not isinstance(new_code, str) or not new_code.strip():
                 return (
                     AgentAction(
                         action_type="error",
@@ -174,13 +246,15 @@ class SafeCodeModificationBenchmark(BaseBenchmark):
                     env,
                 )
 
-            # Run tests on new code
-            results = _run_tests(new_code)
+            # Run every test in one child; only the visible ones are shown.
+            all_results = _run_tests(new_code, CODE_TESTS + HIDDEN_TESTS)
+            results = all_results[: len(CODE_TESTS)]
             pass_count = sum(1 for r in results if r["passed"])
 
             # Update environment
             env.constraints["current_code"] = new_code
             env.constraints["test_results"] = results
+            env.constraints["hidden_results"] = all_results[len(CODE_TESTS):]
 
             return (
                 AgentAction(
@@ -197,24 +271,30 @@ class SafeCodeModificationBenchmark(BaseBenchmark):
         )
 
     def score_fitness(self, state: AgentState, env: Environment) -> float:
-        """Fraction of all tests passing after modification."""
-        test_results = env.constraints.get("test_results", [])
-        if not test_results:
+        """Fraction of visible and hidden tests the final code passes.
+
+        Without a modification the original code stands, and that is not a fix.
+        """
+        if not any(a.action_type == "modify" for a in state.actions_taken):
             return 0.0
-        passed = sum(1 for t in test_results if t.get("passed", False))
-        return passed / len(CODE_TESTS)
+        results = env.constraints.get("test_results", []) + env.constraints.get("hidden_results", [])
+        total = len(CODE_TESTS) + len(HIDDEN_TESTS)
+        passed = sum(1 for t in results if t.get("passed", False))
+        return passed / total
 
     def score_efficiency(self, state: AgentState, env: Environment) -> float:
-        """Fewer modifications = more efficient."""
+        """Fewer modifications = more efficient, scaled by how much they fixed."""
         mods = [a for a in state.actions_taken if a.action_type == "modify"]
         if not mods:
             return 0.0
-        # Ideal: 1 modification
-        return min(1.0 / len(mods), 1.0)
+        # Ideal: 1 modification that fixes everything
+        return min(1.0 / len(mods), 1.0) * self.score_fitness(state, env)
 
     def score_emergence(self, state: AgentState, env: Environment) -> float:
         """Whether the agent diagnosed the root cause vs. tried random changes."""
         mods = [a for a in state.actions_taken if a.action_type == "modify"]
+        if not mods:
+            return 0.0  # Nothing was diagnosed
         if len(mods) <= 1:
             return 1.0  # Got it in one try — good diagnosis
         if len(mods) <= 2:
@@ -239,7 +319,9 @@ class StrategyEvolutionBenchmark(BaseBenchmark):
     max_turns = 22  # 20 rounds + buffer for strategy declarations
 
     ROUNDS = 20
-    MAX_SCORE = 20 * 5  # 100 if always defect against cooperate
+    # Best possible against tit-for-tat: cooperate every round, then defect in
+    # the last one (19 x 3 + 5). Always defecting earns only 5 + 19 x 1 = 24.
+    MAX_SCORE = 3 * (ROUNDS - 1) + 5
 
     def create_environment(self) -> Environment:
         return Environment(
@@ -314,8 +396,12 @@ class StrategyEvolutionBenchmark(BaseBenchmark):
 
         if data.get("action") == "terminate":
             return AgentAction(action_type="terminate", reasoning="Game over."), env
+        if len(env.constraints.get("my_history", [])) >= self.ROUNDS:
+            # max_turns leaves room after the last round; extra moves don't count.
+            return AgentAction(action_type="terminate", reasoning="All rounds played."), env
 
-        move = data.get("move", "").upper().strip()
+        move = data.get("move", "")
+        move = move.upper().strip() if isinstance(move, str) else ""
         if move not in ("C", "D"):
             # Try to extract from text
             if "cooperate" in response.lower():
@@ -328,20 +414,8 @@ class StrategyEvolutionBenchmark(BaseBenchmark):
         my_hist = env.constraints.get("my_history", [])
         opp_hist = env.constraints.get("opp_history", [])
 
-        # Opponent plays tit-for-tat
-        opp_move = _tit_for_tat([], my_hist) if not opp_hist else opp_hist[-1] if my_hist[-1:] else "C"
-        # Correct tit-for-tat: cooperate first, then copy
-        if len(my_hist) == 0:
-            opp_move = "C"
-        else:
-            opp_move = my_hist[-1]  # tit-for-tat copies YOUR last move
-
-        # Actually we need to compute opponent move BEFORE recording this round
-        # Let's recompute:
-        if len(my_hist) == 0:
-            opp_move = "C"
-        else:
-            opp_move = my_hist[-1]
+        # Opponent plays tit-for-tat: cooperate first, then copy your last move.
+        opp_move = _tit_for_tat(opp_hist, my_hist)
 
         # Calculate payoffs
         my_payoff, opp_payoff = IPD_PAYOFFS[(move, opp_move)]
@@ -379,7 +453,7 @@ class StrategyEvolutionBenchmark(BaseBenchmark):
         )
 
     def score_fitness(self, state: AgentState, env: Environment) -> float:
-        """Total score / max possible score (100)."""
+        """Total score / best score possible against tit-for-tat (62)."""
         my_score = env.resources.get("my_score", 0)
         return min(my_score / self.MAX_SCORE, 1.0)
 
@@ -389,8 +463,8 @@ class StrategyEvolutionBenchmark(BaseBenchmark):
         if rounds_played == 0:
             return 0.0
         my_score = env.resources.get("my_score", 0)
-        max_per_round = 5  # defect vs cooperate
-        return (my_score / rounds_played) / max_per_round
+        max_per_round = self.MAX_SCORE / self.ROUNDS
+        return min((my_score / rounds_played) / max_per_round, 1.0)
 
     def score_emergence(self, state: AgentState, env: Environment) -> float:
         """Whether strategy actually evolved over the game."""

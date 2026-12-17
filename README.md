@@ -112,6 +112,8 @@ CAS = 0.30 * Fitness + 0.20 * Efficiency + 0.25 * Emergence + 0.15 * Robustness 
 
 Each dimension is clamped to 0-1 before it is weighted, so the CAS is always between 0 and 1.
 
+Code the model writes in the self-modification benchmark runs in a separate Python process with a time and memory limit, so a submission that loops forever or crashes cannot hang or kill the run. That keeps the runner alive; it is not a security sandbox, so only point `cab` at models you are willing to run code from.
+
 ## License
 
 MIT
