@@ -229,12 +229,22 @@ def parse_action_json(response: str) -> dict:
         except json.JSONDecodeError:
             pass
 
-    # Try bare JSON object
-    m = re.search(r"\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", response, re.DOTALL)
-    if m:
+    # Try the first complete JSON object anywhere in the text. A regex cannot
+    # do this: the pattern that matches one level of nesting finds the inner
+    # object first, so an action carrying a nested parameter
+    # ({"action": "trade", "params": {"a": {"b": 1}}}) parsed as {"a": {"b": 1}}
+    # and the turn was scored as a failure the model did not make. raw_decode
+    # reads one complete value from an offset, at any depth.
+    decoder = json.JSONDecoder()
+    start = response.find("{")
+    while start != -1:
         try:
-            return json.loads(m.group(0))
+            value, _ = decoder.raw_decode(response, start)
         except json.JSONDecodeError:
-            pass
+            start = response.find("{", start + 1)
+            continue
+        if isinstance(value, dict):
+            return value
+        start = response.find("{", start + 1)
 
     return {}
