@@ -180,7 +180,14 @@ class LLMRunner:
                    if response.usage else 0)
         self.total_tokens += tokens
         self.total_calls += 1
-        return response.content[0].text if response.content else ""
+        # A reply is a list of blocks, and the text is not always the first one:
+        # a reasoning or tool block can come before it, and a long answer is
+        # split across several text blocks. Joining the text blocks keeps the
+        # whole answer, and keeps a non-text block from being read as one.
+        parts = [getattr(block, "text", "") or ""
+                 for block in (response.content or [])
+                 if getattr(block, "type", None) == "text"]
+        return "".join(parts)
 
 
 class MockLLMRunner:

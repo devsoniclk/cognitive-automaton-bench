@@ -136,3 +136,42 @@ def test_the_deadline_reaches_the_openai_client(monkeypatch):
     assert runner("system", "user") == "ok"
     assert captured["timeout"] == 42.0
 
+
+class FakeBlock:
+    def __init__(self, type_, text=None):
+        self.type = type_
+        if text is not None:
+            self.text = text
+
+
+def test_an_anthropic_reply_keeps_every_text_block_and_skips_the_rest(monkeypatch):
+    import sys
+    import types
+
+    captured = {}
+
+    class FakeMessages:
+        def create(self, **kwargs):
+            return types.SimpleNamespace(
+                usage=types.SimpleNamespace(input_tokens=4, output_tokens=6),
+                content=[
+                    FakeBlock("thinking"),
+                    FakeBlock("text", "part one "),
+                    FakeBlock("tool_use"),
+                    FakeBlock("text", "part two"),
+                ],
+            )
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+            self.messages = FakeMessages()
+
+    fake = types.ModuleType("anthropic")
+    fake.Anthropic = FakeClient
+    monkeypatch.setitem(sys.modules, "anthropic", fake)
+
+    runner = LLMRunner(model="claude-sonnet-4", api_key="test-key", request_timeout=42.0)
+    assert runner("system", "user") == "part one part two"
+    assert runner.total_tokens == 10
+    assert captured["timeout"] == 42.0
