@@ -4,31 +4,115 @@ from __future__ import annotations
 
 import os
 import time
-from typing import Optional
+from typing import Any, Callable, Optional
 
 import httpx
 
+# Statuses that mean "the provider is busy or the connection wobbled", not "the
+# request was wrong". A benchmark run is dozens of calls deep, so one of these
+# would otherwise end the run and lose every turn already paid for.
+TRANSIENT_STATUS = frozenset({408, 409, 425, 429, 500, 502, 503, 504})
+
+
+def _status_code(exc: BaseException) -> Optional[int]:
+    """The HTTP status an SDK exception carries, if it carries one."""
+    for attr in ("status_code", "status", "code"):
+        value = getattr(exc, attr, None)
+        if isinstance(value, int):
+            return value
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None)
+    return status if isinstance(status, int) else None
+
+
+def _retry_after(exc: BaseException) -> Optional[float]:
+    """Seconds the provider asked us to wait, when it said so."""
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", None)
+    if headers is None:
+        return None
+    try:
+        raw = headers.get("retry-after")
+    except Exception:
+        return None
+    if raw is None:
+        return None
+    try:
+        return max(0.0, float(str(raw).strip()))
+    except ValueError:
+        return None
+
+
+def is_transient(exc: BaseException) -> bool:
+    """True when retrying the same call could plausibly succeed."""
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+    if isinstance(exc, (httpx.TimeoutException, httpx.TransportError)):
+        return True
+    status = _status_code(exc)
+    return status is not None and status in TRANSIENT_STATUS
+
 
 class LLMRunner:
-    """Unified interface for calling LLMs across providers."""
+    """Unified interface for calling LLMs across providers.
 
-    def __init__(self, model: str, api_key: Optional[str] = None, base_url: Optional[str] = None, **kwargs):
+    A transient provider error (a timeout, a dropped connection, a 429 or a
+    5xx) is retried with exponential backoff, honouring ``Retry-After`` when the
+    provider sends one. A call that still fails raises, so the benchmark records
+    an honest error instead of a silently short run.
+    """
+
+    def __init__(
+        self,
+        model: str,
+        api_key: Optional[str] = None,
+        base_url: Optional[str] = None,
+        max_retries: int = 3,
+        retry_base_delay: float = 1.0,
+        retry_max_delay: float = 30.0,
+        request_timeout: float = 120.0,
+        sleep: Callable[[float], None] = time.sleep,
+        **kwargs: Any,
+    ):
         self.model = model
         self.api_key = api_key
         self.base_url = base_url
         self.kwargs = kwargs
+        # Extra attempts after the first, so 3 means up to 4 calls.
+        self.max_retries = max(0, int(max_retries))
+        self.retry_base_delay = max(0.0, float(retry_base_delay))
+        self.retry_max_delay = max(0.0, float(retry_max_delay))
+        self.request_timeout = float(request_timeout)
+        self._sleep = sleep
         self.total_tokens = 0
         self.total_calls = 0
+        self.total_retries = 0
 
     def __call__(self, system_prompt: str, user_prompt: str) -> str:
         """Call the LLM and return the response text."""
         provider = self._detect_provider()
-        if provider == "openai":
-            return self._call_openai(system_prompt, user_prompt)
-        elif provider == "anthropic":
-            return self._call_anthropic(system_prompt, user_prompt)
-        else:
-            raise ValueError(f"Unknown provider for model: {self.model}")
+        return self._with_retries(provider, system_prompt, user_prompt)
+
+    def _with_retries(self, provider: str, system_prompt: str, user_prompt: str) -> str:
+        attempt = 0
+        while True:
+            try:
+                if provider == "openai":
+                    return self._call_openai(system_prompt, user_prompt)
+                if provider == "anthropic":
+                    return self._call_anthropic(system_prompt, user_prompt)
+                raise ValueError(f"Unknown provider for model: {self.model}")
+            except Exception as exc:
+                if attempt >= self.max_retries or not is_transient(exc):
+                    raise
+                delay = min(self.retry_max_delay,
+                            self.retry_base_delay * (2 ** attempt))
+                asked = _retry_after(exc)
+                if asked is not None:
+                    delay = min(self.retry_max_delay, max(delay, asked))
+                attempt += 1
+                self.total_retries += 1
+                self._sleep(delay)
 
     def _detect_provider(self) -> str:
         model_lower = self.model.lower()
@@ -54,7 +138,7 @@ class LLMRunner:
         if base_url:
             kwargs["base_url"] = base_url
 
-        client = OpenAI(api_key=api_key, **kwargs)
+        client = OpenAI(api_key=api_key, timeout=self.request_timeout, **kwargs)
         response = client.chat.completions.create(
             model=self.model,
             messages=[
@@ -84,7 +168,7 @@ class LLMRunner:
         if not api_key:
             raise ValueError("ANTHROPIC_API_KEY not set")
 
-        client = anthropic.Anthropic(api_key=api_key)
+        client = anthropic.Anthropic(api_key=api_key, timeout=self.request_timeout)
         response = client.messages.create(
             model=self.model,
             max_tokens=self.kwargs.get("max_tokens", 2048),

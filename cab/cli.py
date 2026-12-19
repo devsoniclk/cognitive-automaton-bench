@@ -34,8 +34,13 @@ def main():
 @click.option("--base-url", help="Base URL for an OpenAI-compatible API (default: OPENAI_BASE_URL)")
 @click.option("--temperature", "-t", default=0.7, type=float, help="LLM temperature")
 @click.option("--max-tokens", default=2048, type=int, help="Max tokens per LLM call")
+@click.option("--max-retries", default=3, type=int, show_default=True,
+              help="Retries for a transient provider error (timeout, 429, 5xx); 0 disables")
+@click.option("--timeout", "request_timeout", default=120.0, type=float, show_default=True,
+              help="Seconds to wait for one LLM call before retrying it")
 @click.option("--dry-run", is_flag=True, help="Print benchmarks that would run without executing")
-def run(model, suite, benchmark, api_key, base_url, output_dir, temperature, max_tokens, dry_run):
+def run(model, suite, benchmark, api_key, base_url, output_dir, temperature, max_tokens,
+        max_retries, request_timeout, dry_run):
     """Run benchmarks against a model."""
     from cab.benchmarks import BENCHMARKS, SUITES
     from cab.runners import LLMRunner
@@ -77,6 +82,8 @@ def run(model, suite, benchmark, api_key, base_url, output_dir, temperature, max
         base_url=base_url,
         temperature=temperature,
         max_tokens=max_tokens,
+        max_retries=max_retries,
+        request_timeout=request_timeout,
     )
 
     results = []

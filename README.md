@@ -62,6 +62,14 @@ The runners read the provider keys from the environment: `OPENAI_API_KEY` (and
 optionally `OPENAI_BASE_URL`) for OpenAI-compatible endpoints, `ANTHROPIC_API_KEY`
 for Anthropic.
 
+A run is dozens of calls deep, so a single busy provider does not end it. A call
+that times out, drops the connection, or answers 408, 409, 425, 429 or a 5xx is
+retried with exponential backoff, and `Retry-After` is honoured when the provider
+sends one. `--max-retries` (default 3) sets the extra attempts and `--timeout`
+(default 120 seconds) the wait for one call; `--max-retries 0` turns retrying
+off. A call that still fails raises, and the benchmark records the error rather
+than a quietly short run.
+
 The live scripts in `tests/` also read a `KEY=value` env file when one is present.
 Set `CAB_ENV_FILE` to point at it, or let them fall back to `~/.hermes/.env`. With
 neither, they use the process environment and exit with a message if the key they

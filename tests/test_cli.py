@@ -60,3 +60,27 @@ def test_run_explicit_api_key_and_base_url_are_passed_through(monkeypatch, tmp_p
     assert result.exit_code == 0, result.output
     assert captured["api_key"] == "sk-explicit"
     assert captured["base_url"] == "https://api.example.invalid/v1"
+
+
+def test_run_passes_retry_and_timeout_settings_to_the_runner(monkeypatch, tmp_path):
+    captured = {}
+
+    def fake_runner(**kwargs):
+        captured.update(kwargs)
+        return MockLLMRunner()
+
+    monkeypatch.setattr(cab.runners, "LLMRunner", fake_runner)
+    result = CliRunner().invoke(
+        main,
+        ["run", "--model", "gpt-4o", "--benchmark", "robustness.01_noise_recovery",
+         "-o", str(tmp_path), "--max-retries", "5", "--timeout", "12.5"],
+    )
+    assert result.exit_code == 0, result.output
+    assert captured["max_retries"] == 5
+    assert captured["request_timeout"] == 12.5
+
+
+def test_run_defaults_to_three_retries_and_a_two_minute_deadline(monkeypatch, tmp_path):
+    captured = _run_with_captured_runner(monkeypatch, tmp_path, "gpt-4o")
+    assert captured["max_retries"] == 3
+    assert captured["request_timeout"] == 120.0
