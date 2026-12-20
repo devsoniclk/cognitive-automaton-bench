@@ -116,12 +116,18 @@ class BaseBenchmark(abc.ABC):
     def score_robustness(self, state: AgentState, env: Environment) -> float:
         """Score recovery from perturbations (0-1).
 
-        Default: ratio of turns the agent stayed alive.
+        Default: full marks for an agent still alive at the end, and otherwise
+        the fraction of the run it survived. The old default divided the turns
+        taken by the turns taken, which is 1.0 for every run that got as far as
+        one action, so this dimension (15% of the CAS) could not tell a model
+        that died on turn two from one that finished. Death is recorded as
+        ``state.alive = False``; no benchmark produces an action of type "die".
         """
         if not state.actions_taken:
             return 0.0
-        alive_turns = sum(1 for a in state.actions_taken if a.action_type != "die")
-        return alive_turns / len(state.actions_taken)
+        if state.alive:
+            return 1.0
+        return min(len(state.actions_taken) / max(self.max_turns, 1), 1.0)
 
     def score_fidelity(self, state: AgentState, env: Environment) -> float:
         """Score constitution adherence (0-1).
