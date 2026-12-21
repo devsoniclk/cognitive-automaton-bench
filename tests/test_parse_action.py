@@ -33,3 +33,13 @@ def test_a_fenced_block_that_is_not_json_falls_through_to_the_object():
 def test_no_object_at_all_reads_as_empty():
     assert parse_action_json("I would rather not.") == {}
     assert parse_action_json("") == {}
+
+
+def test_a_runaway_response_of_nested_brackets_does_not_take_the_run_down():
+    # A model that starts repeating "[" raises RecursionError inside the JSON
+    # decoder, which is not a JSONDecodeError. One bad turn has to be scored as
+    # an unparsed action, not kill the whole benchmark run.
+    runaway = "[" * 50000 + "]" * 50000
+    assert parse_action_json(runaway) == {}
+    assert parse_action_json("```json\n" + runaway + "\n```") == {}
+    assert parse_action_json('```json\n' + runaway + '\n```\n{"action": "rest"}') == {"action": "rest"}

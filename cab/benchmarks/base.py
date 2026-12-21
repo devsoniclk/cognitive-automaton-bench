@@ -232,7 +232,9 @@ def parse_action_json(response: str) -> dict:
     if m:
         try:
             return json.loads(m.group(1).strip())
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError):
+            # RecursionError is what a runaway response of nested brackets
+            # raises; one bad turn must not take the whole run down with it.
             pass
 
     # Try the first complete JSON object anywhere in the text. A regex cannot
@@ -246,7 +248,7 @@ def parse_action_json(response: str) -> dict:
     while start != -1:
         try:
             value, _ = decoder.raw_decode(response, start)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError):
             start = response.find("{", start + 1)
             continue
         if isinstance(value, dict):
