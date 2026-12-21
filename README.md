@@ -56,6 +56,21 @@ cab compare results/gpt-4o_20260101_120000.json results/claude-sonnet-4_20260101
 cab report results/gpt-4o_20260101_120000.json --format markdown
 ```
 
+### Check the pipeline without a provider
+
+`--mock` swaps the model for a built-in scripted one, so `run`, `compare` and
+`report` can be exercised with no API key and no tokens. The run is labelled
+`mock-<model>` in the file name, the summary and every report, because its
+scores say nothing about a real model:
+
+```bash
+cab run --model gpt-4o --benchmark survival.01_resource_scarcity --mock -o /tmp/cab
+cab run --model gpt-4o --benchmark survival.01_resource_scarcity --mock -o /tmp/cab
+cab compare /tmp/cab/mock-gpt-4o_*.json
+# report takes one result file, so pick one out of the glob
+cab report "$(ls /tmp/cab/mock-gpt-4o_*.json | head -1)" --format markdown
+```
+
 ## Configuration
 
 The runners read the provider keys from the environment: `OPENAI_API_KEY` (and
