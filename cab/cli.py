@@ -39,11 +39,14 @@ def main():
 @click.option("--timeout", "request_timeout", default=120.0, type=float, show_default=True,
               help="Seconds to wait for one LLM call before retrying it")
 @click.option("--dry-run", is_flag=True, help="Print benchmarks that would run without executing")
+@click.option("--mock", is_flag=True,
+              help="Use a built-in scripted model instead of a provider: no API key needed. "
+                   "The run is labelled mock-<model>, because its scores are not a measurement.")
 def run(model, suite, benchmark, api_key, base_url, output_dir, temperature, max_tokens,
-        max_retries, request_timeout, dry_run):
+        max_retries, request_timeout, dry_run, mock):
     """Run benchmarks against a model."""
     from cab.benchmarks import BENCHMARKS, SUITES
-    from cab.runners import LLMRunner
+    from cab.runners import LLMRunner, MockLLMRunner
     from cab.scorer import save_results, aggregate_results
 
     # Determine which benchmarks to run
@@ -68,6 +71,11 @@ def run(model, suite, benchmark, api_key, base_url, output_dir, temperature, max
             console.print(f"  {bid} ({b.difficulty.value}) — {b.name}")
         return
 
+    # The label has to carry the mock marker before anything prints it: a panel
+    # that says "Model: gpt-4o" above a mock run is the misreading this avoids.
+    if mock:
+        model = f"mock-{model}"
+
     console.print(Panel(
         f"[bold cyan]Cognitive Automaton Bench[/bold cyan]\n"
         f"Model: [yellow]{model}[/yellow]\n"
@@ -76,15 +84,26 @@ def run(model, suite, benchmark, api_key, base_url, output_dir, temperature, max
         title="🚀 Starting Run",
     ))
 
-    runner = LLMRunner(
-        model=model,
-        api_key=api_key,
-        base_url=base_url,
-        temperature=temperature,
-        max_tokens=max_tokens,
-        max_retries=max_retries,
-        request_timeout=request_timeout,
-    )
+    if mock:
+        # A run of the whole pipeline with no provider and no key, for checking
+        # that run, compare and report work before spending tokens. The label
+        # carries into the file name and every table, so a mock result cannot be
+        # read as a measurement of the model it names.
+        runner = MockLLMRunner()
+        console.print(
+            "[yellow]Mock run:[/yellow] the model is scripted, so these scores say "
+            "nothing about how a real model performs."
+        )
+    else:
+        runner = LLMRunner(
+            model=model,
+            api_key=api_key,
+            base_url=base_url,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            max_retries=max_retries,
+            request_timeout=request_timeout,
+        )
 
     results = []
     with Progress(

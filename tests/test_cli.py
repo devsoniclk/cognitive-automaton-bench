@@ -1,5 +1,7 @@
 """CLI wiring tests. No network: the LLM runner is replaced with a mock."""
 
+import json
+
 from click.testing import CliRunner
 
 import cab.runners
@@ -84,3 +86,28 @@ def test_run_defaults_to_three_retries_and_a_two_minute_deadline(monkeypatch, tm
     captured = _run_with_captured_runner(monkeypatch, tmp_path, "gpt-4o")
     assert captured["max_retries"] == 3
     assert captured["request_timeout"] == 120.0
+
+
+def test_mock_run_needs_no_key_and_labels_the_result(monkeypatch, tmp_path):
+    """The offline path: no provider, no key, and the result says it was a mock."""
+
+    def explode(**kwargs):
+        raise AssertionError("a mock run must not build a provider runner")
+
+    monkeypatch.setattr(cab.runners, "LLMRunner", explode)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+    result = CliRunner().invoke(
+        main,
+        ["run", "--model", "gpt-4o", "--benchmark", "survival.01_resource_scarcity",
+         "--mock", "-o", str(tmp_path)],
+    )
+    assert result.exit_code == 0, result.output
+
+    files = list(tmp_path.glob("mock-gpt-4o_*.json"))
+    assert files, result.output
+    data = json.loads(files[0].read_text())
+    assert data["model"] == "mock-gpt-4o"
+    assert "Mock run" in result.output
+    assert "scripted" in result.output
